@@ -285,30 +285,52 @@ const GAMES = [
         round = null;
         if (data.cashed) {
           mult.className = "crash-mult cashed"; mult.textContent = data.cashed.toFixed(2) + "x";
-          showResult(result, data, `Crashed at ${data.point.toFixed(2)}x`);
+          showResult(result, data, data.point ? `Crashed at ${data.point.toFixed(2)}x` : "Auto cash out hit");
         } else {
           mult.className = "crash-mult dead"; mult.textContent = (data.point || 1).toFixed(2) + "x";
           showResult(result, data, "Crashed before you cashed out");
         }
         draw(Math.max(t, 0.01), 0.09, !data.cashed);
-        recent.push(data.point || 1); localStorage.setItem("ocean_crash_hist", JSON.stringify(recent.slice(-20))); drawHistory();
+        recent.push(data.point || data.cashed || 1); localStorage.setItem("ocean_crash_hist", JSON.stringify(recent.slice(-20))); drawHistory();
         btn.textContent = "Bet"; btn.className = "btn primary big"; bet.lock(false); auto.disabled = false; profit.set("-");
       }
-      function begin(elapsed, g) {
-        round = { start: performance.now() - elapsed * 1000, g };
+      function settledByBot(balance) {
+        // The bot ends rounds on its own the moment they crash (or hit auto cash out).
+        // If that happens between our checks, the round is gone, so read the outcome from the balance.
+        if (!round) return;
+        const payout = Math.max(0, (balance ?? round.afterBet) - round.afterBet);
+        const cashed = payout > 0 && betAmount ? Math.floor((payout / betAmount) * 100) / 100 : null;
+        finish({ bet: betAmount, payout, profit: payout - betAmount, cashed, point: cashed ? null : round.lastMult });
+      }
+      function begin(elapsed, g, afterBet) {
+        round = { start: performance.now() - elapsed * 1000, g, afterBet: afterBet ?? S.me.wallet, lastMult: 1 };
         mult.className = "crash-mult"; result.textContent = "";
         btn.textContent = "Cash out"; btn.className = "btn primary big"; bet.lock(true); auto.disabled = true;
         loop();
         poll = setInterval(async () => {
-          try { const s = await api("/api/crash/status"); if (s.over && !s.none) finish(s); } catch { }
-        }, 500);
+          try {
+            const s = await api("/api/crash/status");
+            if (!round) return;
+            if (s.none) settledByBot(s.balance);
+            else if (s.over) finish(s);
+            else round.lastMult = s.mult;
+          } catch { }
+        }, 400);
       }
       btn.onclick = () => guarded(btn, async () => {
-        if (round) { const d = await api("/api/crash/cashout"); finish(d); return; }
+        if (round) {
+          try { finish(await api("/api/crash/cashout")); }
+          catch (e) {
+            if (!/no game/i.test(e.message)) throw e;
+            const s = await api("/api/crash/status");    // already settled by the bot
+            settledByBot(s.balance);
+          }
+          return;
+        }
         const b = bet.get(); if (!b) return;
         const a = auto.value ? Number(auto.value) : null;
         const d = await api("/api/crash/start", { bet: b, auto: a });
-        betAmount = b; begin(0, d.growth);
+        betAmount = b; begin(0, d.growth, d.balance);
       });
       api("/api/crash/status").then((s) => { if (!s.over) { betAmount = 0; begin(s.elapsed, s.growth); } }).catch(() => { });
       return () => { alive = false; cancelAnimationFrame(raf); clearInterval(poll); };
