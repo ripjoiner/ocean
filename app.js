@@ -69,7 +69,12 @@ async function api(path, body, method = "POST") {
   return data;
 }
 
-function redirectUri() { return location.origin + location.pathname; }
+// Always the same address, so it matches the one saved in the Discord Developer Portal.
+function redirectUri() {
+  let path = location.pathname.replace(/index\.html$/, "");
+  if (!path.endsWith("/")) path += "/";
+  return location.origin + path;
+}
 
 function login() {
   const state = crypto.getRandomValues(new Uint32Array(2)).join("");
