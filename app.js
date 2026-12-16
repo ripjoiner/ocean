@@ -131,12 +131,112 @@ function renderShell() {
     h("header", { class: "top" },
       h("div", { class: "logo" }, h("img", { src: icon("gem") }), "ocean", h("small", {}, me.server)),
       h("div", { class: "spacer" }),
+      h("div", { id: "luck" }),
       h("div", { class: "balance", title: "Wallet" }, h("img", { src: icon("dollar") }), h("span", { id: "bal" }, money(me.wallet))),
       h("div", { class: "user" }, h("img", { src: me.avatar }), h("span", {}, me.name),
         h("button", { class: "linkish", onclick: () => logout() }, "Log out"))),
     h("div", { class: "layout" }, h("nav", { class: "nav", id: "nav" }), h("main", { class: "main", id: "main" })));
   renderNav();
   openGame(S.game);
+  renderLuck(S.me.luck);
+  if (S.me.welcome) showWelcome();
+}
+
+// ------------------------------------------------------------------ luck badge
+let luckTimer;
+function renderLuck(luck) {
+  const slot = $("#luck");
+  clearInterval(luckTimer);
+  if (!slot) return;
+  if (!luck || luck.seconds_left <= 0) return slot.replaceChildren();
+  const ends = Date.now() + luck.seconds_left * 1000;
+  const time = h("span");
+  slot.replaceChildren(h("div", { class: "luck", title: `Every website game rolls ${luck.mult} times and keeps your best result. Website games only, not Discord.` },
+    h("img", { src: icon("star") }), `${luck.mult}x luck`, time));
+  const tick = () => {
+    const left = Math.max(0, Math.round((ends - Date.now()) / 1000));
+    time.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (!left) { clearInterval(luckTimer); slot.replaceChildren(); toast("Your luck boost ran out", "ok"); }
+  };
+  tick();
+  luckTimer = setInterval(tick, 1000);
+}
+
+// ------------------------------------------------------------------ welcome reward
+const PRIZES = {
+  cash500: ["$500", "cash"], cash1000: ["$1,000", "cash"], cash3000: ["$3,000", "cash"], cash5000: ["$5,000", "cash"],
+  luck5: ["5x", "luck · 10 min"], luck20: ["20x", "luck · 5 min"],
+};
+const REEL = ["cash500", "cash1000", "cash3000", "cash500", "luck5", "cash1000", "cash5000", "cash500", "cash1000", "luck20", "cash3000", "cash1000"];
+
+function showWelcome() {
+  const PANEL = 110, REPEAT = 10;
+  const strip = h("div", { class: "reel-v" }, Array.from({ length: REEL.length * REPEAT }, (_, i) => {
+    const key = REEL[i % REEL.length];
+    const cls = key.startsWith("luck") ? key : i % 2 ? "c1" : "c0";
+    return h("div", { class: "panel " + cls }, h("b", {}, PRIZES[key][0]), h("small", {}, PRIZES[key][1]));
+  }));
+  const frame = h("div", { class: "frame" });
+  const win = h("div", { class: "window" }, strip, frame);
+  const knob = h("div", { class: "knob" });
+  const lever = h("div", { class: "lever" }, h("div", { class: "slot" }), knob);
+  const hint = h("div", { class: "lever-hint" }, "Pull the lever");
+  const result = h("div", { class: "welcome-result" });
+  const done = h("button", { class: "btn primary big", style: "display:none" }, "Start playing");
+  const overlay = h("div", { class: "overlay" }, h("div", { class: "welcome" },
+    h("img", { src: icon("gem"), style: "width:44px;height:44px" }),
+    h("h2", {}, "Thanks for using ocean"),
+    h("p", {}, "Here's a free reward to get you started. Pull the lever down to spin."),
+    h("div", { class: "machine" }, win, h("div", { style: "display:flex;flex-direction:column;align-items:center;gap:8px" }, lever, hint)),
+    result, done));
+  document.body.append(overlay);
+
+  const place = (idx, animate) => {
+    strip.style.transition = animate ? "transform 4.4s cubic-bezier(.1,.7,.1,1)" : "none";
+    strip.style.transform = `translateY(${330 / 2 - PANEL / 2 - idx * PANEL}px)`;
+  };
+  place(REEL.length + 1, false);
+
+  const MAX = 214;
+  let pulled = false, dragging = false, startY = 0;
+  const setKnob = (y) => (knob.style.top = y + "px");
+  knob.addEventListener("pointerdown", (e) => {
+    if (pulled) return;
+    dragging = true; startY = e.clientY; knob.classList.add("drag"); knob.setPointerCapture(e.pointerId);
+  });
+  knob.addEventListener("pointermove", (e) => {
+    if (dragging) setKnob(Math.max(0, Math.min(MAX, e.clientY - startY)));
+  });
+  knob.addEventListener("pointerup", (e) => {
+    if (!dragging) return;
+    dragging = false; knob.classList.remove("drag");
+    const y = Math.max(0, e.clientY - startY);
+    if (y > MAX * 0.6 || y < 6) pull(); else setKnob(0);   // a full pull or a simple click both work
+  });
+
+  async function pull() {
+    if (pulled) return;
+    pulled = true; lever.classList.add("used"); hint.textContent = "Spinning...";
+    setKnob(MAX); await sleep(220); setKnob(0);
+    let data;
+    try { data = await api("/api/welcome/spin"); }
+    catch (e) { toast(e.message); overlay.remove(); return; }
+    const spots = REEL.map((k, i) => (k === data.prize ? i : -1)).filter((i) => i >= 0);
+    const target = REEL.length * (REPEAT - 2) + spots[Math.floor(Math.random() * spots.length)];
+    place(target, true);
+    await sleep(4600);
+    frame.classList.add("won"); hint.textContent = "";
+    if (data.luck) {
+      result.replaceChildren(h("h3", {}, `${data.luck.mult}x luck for ${Math.round(data.luck.seconds_left / 60)} minutes`),
+        h("p", {}, `Every game here rolls ${data.luck.mult} times and keeps your best result. Works on website games only, not in Discord.`));
+      renderLuck(data.luck);
+    } else {
+      result.replaceChildren(h("h3", {}, `You won ${data.label}`), h("p", {}, "Added to your wallet."));
+    }
+    S.me.welcome = false;
+    done.style.display = "";
+  }
+  done.onclick = () => overlay.remove();
 }
 
 function renderNav() {
@@ -694,13 +794,13 @@ const GAMES = [
 
   // ================================================================ blackjack
   {
-    id: "blackjack", name: "Blackjack", icon: "cards", group: "Table", desc: "Beat the dealer. Blackjack pays 3 to 2.",
+    id: "blackjack", name: "Blackjack", icon: "cards", group: "Table", desc: "Wins pay 1.75x. A natural blackjack pays 2.5x.",
     render(ctrl, stage) {
       const bet = betField();
       const deal = h("button", { class: "btn primary big" }, "Deal");
       const hit = h("button", { class: "btn" }, "Hit"), stand = h("button", { class: "btn" }, "Stand"), dbl = h("button", { class: "btn" }, "Double");
       const actions = h("div", { class: "seg" }, hit, stand, dbl);
-      ctrl.append(bet.el, deal, actions, h("div", { class: "hint" }, "Dealer stands on 17."));
+      ctrl.append(bet.el, deal, actions, h("div", { class: "hint" }, "Wins pay 1.75x, blackjack 2.5x. Dealer stands on 17."));
       const dLabel = h("div", { class: "hand-label" }, "Dealer"), dHand = h("div", { class: "hand" });
       const pLabel = h("div", { class: "hand-label" }, "You"), pHand = h("div", { class: "hand" });
       const result = h("div", { class: "result" });
