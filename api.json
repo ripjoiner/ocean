@@ -1,4 +1,6 @@
 {
-  "api": null,
-  "note": "The bot fills this in automatically when it starts."
+  "api": "https://tractor-concerts-todd-dir.trycloudflare.com",
+  "client_id": "1582609348981424302",
+  "server": null,
+  "updated": 1797399964
 }
