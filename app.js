@@ -41,11 +41,20 @@ async function discover(force = false) {
   if (OCEAN.api) return { api: OCEAN.api, client_id: OCEAN.clientId || "0", server: OCEAN.server || "test" };  // local testing
   const cached = sessionStorage.getItem("ocean_api");
   if (cached && !force) return JSON.parse(cached);
-  const r = await fetch(`https://api.github.com/repos/${OCEAN.repo}/contents/api.json`, {
-    headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store",
-  });
-  if (!r.ok) throw new Error("not published");
-  const info = await r.json();
+  let info = null;
+  try {
+    // Freshest copy straight from GitHub (limited to 60 lookups an hour per connection)
+    const r = await fetch(`https://api.github.com/repos/${OCEAN.repo}/contents/api.json`, {
+      headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store",
+    });
+    if (r.ok) info = await r.json();
+  } catch { }
+  if (!info || !info.api) {
+    // Backup: the copy this site serves itself (can lag a minute behind, but has no limit)
+    const r = await fetch("api.json?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) info = await r.json();
+  }
+  if (!info || !info.api) throw new Error("not published");
   sessionStorage.setItem("ocean_api", JSON.stringify(info));
   return info;
 }
